@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Gambit Whisperer</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Gambit Whisperer</h1>
+      <form id="controls">
+        <label>You play
+          <select id="color"><option value="w">White</option><option value="b">Black</option></select>
+        </label>
+        <label>Opponent strength
+          <input id="skill" type="range" min="0" max="20" value="5" />
+          <output id="skillOut">5</output>
+        </label>
+        <label><input id="reveal" type="checkbox" checked /> Show hints on board</label>
+        <button type="button" id="newGame">New game</button>
+        <button type="button" id="undo">Take back</button>
+      </form>
+    </header>
+    <main>
+      <section>
+        <div id="board" role="grid" aria-label="Chess board"></div>
+        <p id="status" aria-live="polite">Loading Stockfish…</p>
+        <p id="moves"></p>
+      </section>
+      <aside id="coach" aria-live="polite"></aside>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
