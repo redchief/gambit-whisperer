@@ -2,7 +2,7 @@ import { Chess, validateFen } from 'chess.js';
 import { createEngine } from './engine.js';
 import { coach, story, uciMove, nullMoveFen, pvToSan, fmt } from './coach.js';
 
-const worker = new Worker('/stockfish-19-lite-single.js');
+const worker = new Worker(import.meta.env.BASE_URL + 'stockfish-19-lite-single.js');
 worker.onerror = () => ($('status').textContent = 'Stockfish stopped unexpectedly — reload the page.');
 const engine = createEngine((c) => worker.postMessage(c), (fn) => (worker.onmessage = (e) => fn(e.data)));
 

@@ -7,7 +7,7 @@
   "scripts": {
     "postinstall": "mkdir -p public && cp node_modules/stockfish/bin/stockfish-19-lite-single.js node_modules/stockfish/bin/stockfish-19-lite-single.wasm public/",
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build --base=./",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
