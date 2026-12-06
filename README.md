@@ -1,5 +1,7 @@
 # Gambit Whisperer
 
+**Try it: https://redchief.github.io/gambit-whisperer/**
+
 A chess board with a coach built in. Set up any position or play a game, ask Stockfish for the next move, and read plain-English commentary on every position: what your opponent is plotting, how to counter it, and which tempting moves fail.
 
 Stockfish 19 (lite NNUE, WASM) runs entirely in the browser, so the app needs no server. It works in Safari on Mac, iPhone and iPad.
