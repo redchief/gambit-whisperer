@@ -116,13 +116,16 @@ export async function coach(engine, fen, { prevFen, lastMove, depth = 12 } = {})
     }
   }
 
-  // 3. Your best options.
+  // 3. Your best options, and where each branch leads.
+  const turn = fen.split(' ')[1];
   report.options = now.lines.map((l) => ({
     uci: l.pv[0],
     eval: fmt(l),
     line: pvToSan(fen, l.pv),
+    leadsTo: verdict(l, turn),
     ...describe(fen, l.pv[0]),
   }));
+  report.heading = { line: pvToSan(fen, now.lines[0].pv, 12), verdict: verdict(now.lines[0], turn) };
   report.arrows.push({ uci: now.lines[0].pv[0], kind: 'best' });
 
   // 4. Tempting moves that fail, and how.
@@ -134,4 +137,83 @@ export async function coach(engine, fen, { prevFen, lastMove, depth = 12 } = {})
     report.fails.push({ san: san[0], refutation: san.slice(1), eval: fmt(l), loss: bestCp - cpOf(l) });
   }
   return report;
+}
+
+// ---------- game story: where the game came from ----------
+
+const SIDE = { w: 'White', b: 'Black' };
+const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+export const STANDARD = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+/** Plain-English verdict for an engine line (scores from `turn`'s view) or a White-view centipawn number. */
+export function verdict(lineOrCp, turn = 'w') {
+  if (typeof lineOrCp === 'object' && lineOrCp.mate != null) {
+    const winner = (lineOrCp.mate > 0) === (turn === 'w') ? 'White' : 'Black';
+    return `${winner} has a forced mate`;
+  }
+  const raw = typeof lineOrCp === 'object' ? cpOf(lineOrCp) : lineOrCp;
+  const cp = typeof lineOrCp === 'object' && turn === 'b' ? -raw : raw;
+  const side = cp > 0 ? 'White' : 'Black';
+  const a = Math.abs(cp);
+  if (a <= 30) return 'roughly equal';
+  if (a <= 100) return `${side} is slightly better`;
+  if (a <= 300) return `${side} is clearly better`;
+  if (a < 9000) return `${side} is winning`;
+  return `${side} is delivering mate`;
+}
+
+export function material(fen) {
+  const m = { w: 0, b: 0 };
+  for (const ch of fen.split(' ')[0]) if (/[a-z]/i.test(ch)) m[ch === ch.toUpperCase() ? 'w' : 'b'] += VALUE[ch.toLowerCase()];
+  return m;
+}
+
+export function phase(fen, plies) {
+  const pieces = (fen.split(' ')[0].match(/[nbrqNBRQ]/g) || []).length;
+  if (pieces <= 6) return 'endgame';
+  return plies < 20 && pieces >= 12 ? 'opening' : 'middlegame';
+}
+
+/** "12. Nxe5" / "12... Nxe5" from a chess.js verbose move. */
+export const moveLabel = (m) => `${m.before.split(' ')[5]}${m.color === 'w' ? '.' : '...'} ${m.san}`;
+
+/**
+ * The biggest swings: moves that lost >= 1 pawn for the side that played them.
+ * `evals[i]` is White's eval before move i; `evals[moves.length]` is the current eval.
+ */
+export function turningPoints(moves, evals, max = 3) {
+  return moves
+    .map((m, i) => {
+      const loss = m.color === 'w' ? evals[i] - evals[i + 1] : evals[i + 1] - evals[i];
+      return { ply: i, label: moveLabel(m), side: SIDE[m.color], loss, grade: classify(loss), before: evals[i], after: evals[i + 1] };
+    })
+    .filter((t) => t.loss >= 100)
+    .sort((a, b) => b.loss - a.loss)
+    .slice(0, max)
+    .sort((a, b) => a.ply - b.ply);
+}
+
+/** Evaluate every position of the game (cached by FEN) and summarise how it got here. */
+export async function story(engine, moves, fen, cache = new Map(), depth = 8) {
+  const positions = moves.map((m) => m.before).concat(fen);
+  const evals = [];
+  for (const p of positions) {
+    if (!cache.has(p)) {
+      const r = await engine.analyse(p, { depth });
+      const c = new Chess(p);
+      // No lines = game over: mated side to move loses, stalemate is 0.
+      const cp = r.lines[0] ? cpOf(r.lines[0]) : c.isCheckmate() ? -10000 : 0;
+      cache.set(p, Math.max(-1500, Math.min(1500, p.split(' ')[1] === 'w' ? cp : -cp))); // White's view, mates clamped
+    }
+    evals.push(cache.get(p));
+  }
+  return {
+    evals,
+    standardStart: positions[0] === STANDARD,
+    plies: moves.length,
+    phase: phase(fen, moves.length),
+    material: material(fen),
+    turning: turningPoints(moves, evals),
+    now: verdict(evals.at(-1)),
+  };
 }

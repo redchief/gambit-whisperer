@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createEngine, parseInfo } from '../src/engine.js';
-import { coach, grade, nullMoveFen, pvToSan, classify, cpOf } from '../src/coach.js';
+import { coach, grade, story, verdict, material, nullMoveFen, pvToSan, classify, cpOf } from '../src/coach.js';
 
 const require = createRequire(import.meta.url);
 let handler = () => {};
@@ -42,4 +42,24 @@ test('grades Nf6?? (allowing Qxf7#) as a blunder', async () => {
   assert.equal(g.san, 'Nf6');
   assert.equal(g.grade, 'blunder');
   assert.ok(g.better);
+});
+
+test('story finds the turning point of Scholar\'s mate', async () => {
+  const { Chess } = await import('chess.js');
+  const c = new Chess();
+  for (const m of ['e4', 'e5', 'Bc4', 'Nc6', 'Qh5', 'Nf6', 'Qxf7#']) c.move(m);
+  const s = await story(engine, c.history({ verbose: true }), c.fen());
+  assert.equal(s.standardStart, true);
+  assert.equal(s.plies, 7);
+  assert.equal(s.turning[0].label, '3... Nf6');
+  assert.equal(s.turning[0].grade, 'blunder');
+  assert.equal(s.now, 'White is winning'); // mate clamped to +15
+  assert.deepEqual(material(c.fen()), { w: 39, b: 38 });
+});
+
+test('verdict wording', () => {
+  assert.equal(verdict(0), 'roughly equal');
+  assert.equal(verdict(-150), 'Black is clearly better');
+  assert.equal(verdict({ cp: 200 }, 'b'), 'Black is clearly better');
+  assert.equal(verdict({ mate: 3 }, 'b'), 'Black has a forced mate');
 });

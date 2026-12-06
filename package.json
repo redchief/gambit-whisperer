@@ -5,7 +5,7 @@
   "type": "module",
   "license": "GPL-3.0",
   "scripts": {
-    "postinstall": "cp node_modules/stockfish/bin/stockfish-19-lite-single.js node_modules/stockfish/bin/stockfish-19-lite-single.wasm public/",
+    "postinstall": "mkdir -p public && cp node_modules/stockfish/bin/stockfish-19-lite-single.js node_modules/stockfish/bin/stockfish-19-lite-single.wasm public/",
     "dev": "vite",
     "build": "vite build",
     "test": "node --test test/*.test.js"

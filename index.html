@@ -6,29 +6,80 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Gambit Whisperer</title>
     <link rel="stylesheet" href="/src/style.css" />
+    <script>
+      // Set the theme before first paint to avoid a flash; falls back to the system setting.
+      document.documentElement.dataset.theme =
+        localStorage.getItem('theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    </script>
   </head>
   <body>
     <header>
-      <h1>Gambit Whisperer</h1>
-      <form id="controls">
-        <label>You play
-          <select id="color"><option value="w">White</option><option value="b">Black</option></select>
-        </label>
-        <label>Opponent strength
-          <input id="skill" type="range" min="0" max="20" value="5" />
-          <output id="skillOut">5</output>
-        </label>
-        <label><input id="reveal" type="checkbox" checked /> Show hints on board</label>
-        <button type="button" id="newGame">New game</button>
-        <button type="button" id="undo">Take back</button>
-      </form>
+      <div class="titlebar">
+        <h1>Gambit Whisperer</h1>
+        <button type="button" id="theme" aria-label="Switch to dark mode"></button>
+      </div>
+      <p>Drag pieces to make moves or set up any position. Drag spare pieces on, drag pieces off the board to remove them.
+        Press <b>Calculate next move</b> to let Stockfish move; the coach explains every position.</p>
     </header>
     <main>
-      <section>
-        <div id="board" role="grid" aria-label="Chess board"></div>
-        <p id="status" aria-live="polite">Loading Stockfish…</p>
-        <p id="moves"></p>
+      <section id="movesCol" aria-label="Moves">
+        <h2>Moves</h2>
+        <div id="moves"></div>
       </section>
+      <section id="boardCol">
+        <div class="spares" id="sparesTop" aria-label="Spare pieces"></div>
+        <div id="board" role="grid" aria-label="Chess board"></div>
+        <div class="spares" id="sparesBottom" aria-label="Spare pieces"></div>
+        <label id="fenRow">FEN / PGN
+          <input id="fen" spellcheck="false" aria-label="FEN or PGN — paste one and press Enter" />
+        </label>
+        <p id="status" aria-live="polite">Loading Stockfish…</p>
+      </section>
+
+      <section id="controls">
+        <fieldset>
+          <legend>Side to move</legend>
+          <label><input type="radio" name="turn" value="w" checked /> White to move</label>
+          <label><input type="radio" name="turn" value="b" /> Black to move</label>
+        </fieldset>
+        <fieldset id="castling">
+          <legend>Castling</legend>
+          <label><input type="checkbox" value="K" /> White O-O</label>
+          <label><input type="checkbox" value="Q" /> White O-O-O</label>
+          <label><input type="checkbox" value="k" /> Black O-O</label>
+          <label><input type="checkbox" value="q" /> Black O-O-O</label>
+        </fieldset>
+        <div class="row">
+          <button type="button" id="reset">Reset</button>
+          <button type="button" id="clear">Clear</button>
+          <button type="button" id="flip">Flip</button>
+        </div>
+        <div class="row">
+          <button type="button" id="back" aria-label="Previous move">◀</button>
+          <button type="button" id="fwd" aria-label="Next move">▶</button>
+        </div>
+        <label>Think time
+          <select id="movetime">
+            <option value="500">0.5 s</option>
+            <option value="1000" selected>1 s</option>
+            <option value="3000">3 s</option>
+            <option value="10000">10 s</option>
+          </select>
+        </label>
+        <label>Strength
+          <input id="skill" type="range" min="0" max="20" value="20" />
+          <output id="skillOut">20</output>
+        </label>
+        <label><input id="auto" type="checkbox" /> Stockfish replies automatically</label>
+        <label><input id="reveal" type="checkbox" checked /> Hints on board</label>
+        <label><input id="sound" type="checkbox" checked /> Sound</label>
+        <button type="button" id="calc" class="primary">Calculate next move</button>
+        <div id="suggestion" hidden aria-live="polite">
+          <p id="suggestionText"></p>
+          <button type="button" id="playIt"></button>
+        </div>
+      </section>
+
       <aside id="coach" aria-live="polite"></aside>
     </main>
     <script type="module" src="/src/main.js"></script>

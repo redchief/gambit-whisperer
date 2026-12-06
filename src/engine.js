@@ -24,13 +24,13 @@ export function createEngine(send, subscribe) {
   return {
     ready,
     /** Returns { bestmove, lines: [{ cp?, mate?, pv: [uci...] }] }, scores from side-to-move's view. */
-    analyse(fen, { depth = 12, multipv = 1, skill = 20, searchmoves } = {}) {
+    analyse(fen, { depth = 12, movetime, multipv = 1, skill = 20, searchmoves } = {}) {
       return run(
         [
           `setoption name MultiPV value ${multipv}`,
           `setoption name Skill Level value ${skill}`,
           `position fen ${fen}`,
-          `go depth ${depth}` + (searchmoves ? ` searchmoves ${searchmoves.join(' ')}` : ''),
+          (movetime ? `go movetime ${movetime}` : `go depth ${depth}`) + (searchmoves ? ` searchmoves ${searchmoves.join(' ')}` : ''),
         ],
         'bestmove'
       ).then(parseInfo);
