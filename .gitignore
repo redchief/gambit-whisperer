@@ -1,3 +1,4 @@
 node_modules
 dist
 public/stockfish-*
+public/engines/maia3_5m.onnx

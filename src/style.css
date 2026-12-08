@@ -7,7 +7,7 @@ body { background: Canvas; color: CanvasText; }
 header h1 { font-size: 1.3rem; margin: 0; }
 header p { margin: .3rem 0 0; opacity: .85; }
 /* Moves | board | controls | coach. The board takes what's left of the viewport height, up to 760px. */
-main { --board: min(calc(100vh - 14rem), 760px); display: grid; grid-template-columns: 9rem minmax(320px, var(--board)) 12rem minmax(260px, 1fr); gap: 1.5rem; align-items: start; justify-content: center; margin-top: 1rem; }
+main { --board: min(calc(100vh - 14rem), 760px); display: grid; grid-template-columns: 17rem minmax(320px, var(--board)) 12rem minmax(260px, 1fr); gap: 1.5rem; align-items: start; justify-content: center; margin-top: 1rem; }
 @media (max-width: 1100px) {
   main { grid-template-columns: minmax(0, 1fr); }
   #boardCol { order: -1; width: min(100%, calc(100vh - 12rem)); justify-self: center; }
@@ -17,7 +17,7 @@ code { font-size: .9em; }
 /* Board column: as big as the viewport allows, leaving room for spares and the FEN row. */
 #boardCol { container-type: inline-size; }
 #board { display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); aspect-ratio: 1; border-radius: 4px; overflow: hidden; touch-action: none; }
-.sq { border: 0; padding: 0; min-width: 0; min-height: 0; overflow: hidden; font-size: 10cqw; line-height: 1; cursor: pointer; position: relative; user-select: none; }
+.sq { border: 0; padding: 0; min-width: 0; min-height: 0; overflow: hidden; font-size: 11cqw; line-height: 1; cursor: pointer; position: relative; user-select: none; }
 .light { background: var(--light); }
 .dark { background: var(--dark); }
 .white { color: #fff; text-shadow: 0 0 2px #000, 0 0 1px #000; }
@@ -60,7 +60,7 @@ aside h2 { font-size: 1rem; margin: 1rem 0 .3rem; }
 .ev { opacity: .75; }
 
 #movesCol h2 { font-size: 1rem; margin: 0 0 .4rem; }
-#moves { position: relative; display: grid; grid-template-columns: 2rem 1fr 1fr; gap: 1px 2px; align-items: center; max-height: var(--board); overflow-y: auto; font-variant-numeric: tabular-nums; }
+#moves { position: relative; max-height: 30vh; display: grid; grid-template-columns: 2rem 1fr 1fr; gap: 1px 2px; align-items: center; overflow-y: auto; font-variant-numeric: tabular-nums; }
 #moves .start { grid-column: 1 / -1; }
 #moves .num { opacity: .6; text-align: right; padding-right: .3rem; }
 .mv { font: inherit; text-align: left; background: none; border: 0; padding: .15rem .35rem; border-radius: 3px; cursor: pointer; color: inherit; }
@@ -75,3 +75,25 @@ aside h2 { font-size: 1rem; margin: 1rem 0 .3rem; }
 #suggestion { padding: .6rem; border-radius: 6px; background: rgb(51 102 255 / .12); }
 #suggestion p { margin: 0 0 .4rem; font-size: 1.1rem; }
 #playIt { width: 100%; padding: .4rem; font-weight: 600; }
+
+/* Explore mode: a purple frame says "this is a sandbox". */
+#board.exploring { outline: 4px solid #8a4fff; outline-offset: 2px; }
+.mv.explored { color: #8a4fff; font-style: italic; }
+.exploring-tag { color: #8a4fff; }
+#exploreNote { margin: 0; display: flex; flex-direction: column; gap: .4rem; }
+#explore { padding: .4rem; }
+#exploredBox h2, #overall h2 { font-size: 1rem; margin: 1rem 0 .4rem; }
+#explored { list-style: none; padding: 0; margin: 0; }
+#explored .mv { width: 100%; }
+#overall { line-height: 1.4; }
+#overall h3, aside h3 { font-size: .95rem; margin: .8rem 0 .2rem; }
+#overall p, aside p { margin: .2rem 0; }
+.side { border-left: 3px solid rgb(119 149 86 / .6); padding-left: .5rem; margin-top: .6rem; }
+.side h3 { margin-top: 0; }
+aside h2.panel { font-size: 1.1rem; margin-top: .4rem; }
+.good { color: #1a7f37; }
+.offer { border: 2px solid #1a7f37; border-radius: 6px; padding: .4rem .6rem; margin: .6rem 0; }
+#budget { width: 3.5rem; }
+#exploreNote[hidden] { display: none; }
+#controls select { max-width: 100%; }
+#engineSel { width: 100%; }

@@ -1,7 +1,9 @@
 import { Chess, validateFen } from 'chess.js';
 import { createEngine } from './engine.js';
-import { coach, story, uciMove, nullMoveFen, pvToSan, fmt } from './coach.js';
+import { coach, story, affordable, uciMove, nullMoveFen, pvToSan, fmt, moveLabel } from './coach.js';
+import { ENGINES, opponent, desktopEngines } from './engines.js';
 
+// The coach always runs on this engine; the opponent can be any engine from engines.js.
 const worker = new Worker(import.meta.env.BASE_URL + 'stockfish-19-lite-single.js');
 worker.onerror = () => ($('status').textContent = 'Stockfish stopped unexpectedly — reload the page.');
 const engine = createEngine((c) => worker.postMessage(c), (fn) => (worker.onmessage = (e) => fn(e.data)));
@@ -14,24 +16,30 @@ const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const HOME = { K: ['e1', 'h1', 'w'], Q: ['e1', 'a1', 'w'], k: ['e8', 'h8', 'b'], q: ['e8', 'a8', 'b'] };
 
 let game = new Chess();
+let me = 'w'; // the side the coach speaks to
 let orient = 'w';
 let redo = []; // moves taken back with ◀, replayed with ▶
 let selected = null; // square picked for click-to-move
 let tool = null; // spare piece picked for click-to-place: { type, color } or 'x'
 let report = null;
 let tale = null; // game story: where the game came from
+let offer = null; // affordable move for the mistake budget
 const evalCache = new Map();
-let thinking = false; // Stockfish is choosing a move
-let suggestion = null; // last 'Calculate next move' result: { fen, uci, san, eval }
+let thinking = false; // name of the engine choosing a move, or false
+let suggestion = null; // last 'Calculate next move' result: { fen, uci, san, eval, by }
+let explore = null; // { saved, savedRedo, branchPly, label, log } while trying moves in the sandbox
+let explorations = []; // saved sandbox lines: { label, branchPly, game, text }
 
-const status = (t) => ($('status').textContent = thinking ? 'Stockfish is thinking…' : t);
+const status = (t) => ($('status').textContent = thinking ? `${thinking} is thinking…` : t);
 const other = (c) => (c === 'w' ? 'b' : 'w');
+const shortName = (id) => (id === 'desktop' && $('desktopSel').value) || ENGINES[id].label.split(/ [—(]/)[0];
 
 // ---------- position state ----------
 
 function useGame(c) {
   game = c;
   redo = [];
+  if (!explore) explorations = []; // a new real game starts with no explored lines
   changed();
 }
 
@@ -83,12 +91,50 @@ function gameOverText() {
   return null;
 }
 
-const turnText = () => `${SIDE[game.turn()]} to move${game.inCheck() ? ' (in check)' : ''}.`;
+const turnText = () =>
+  `${game.turn() === me ? 'Your move' : 'Their move'} (${SIDE[game.turn()]})${game.inCheck() ? ' — in check' : ''}.`;
 
 function changed() {
   selected = null;
   render();
   refresh();
+}
+
+// ---------- explore (sandbox) ----------
+
+function cloneGame(g) {
+  const h = g.history({ verbose: true });
+  const c = new Chess();
+  c.load(h[0]?.before ?? g.fen(), { skipValidation: true });
+  for (const m of h) c.move(uciMove(m.lan));
+  return c;
+}
+
+/** Try things without touching the real game; `from` replays a saved exploration. */
+function startExplore(from) {
+  if (thinking) return;
+  if (explore) endExplore(false);
+  const h = game.history({ verbose: true });
+  explore = from
+    ? { saved: game, savedRedo: redo, branchPly: from.branchPly, label: from.label, log: [...from.log] }
+    : { saved: game, savedRedo: redo, branchPly: h.length, label: h.length ? `after ${moveLabel(h.at(-1))}` : 'from the start', log: [] };
+  if (from) explorations = explorations.filter((x) => x !== from); // re-saved, updated, on the way out
+  game = cloneGame(from?.game ?? game);
+  redo = [];
+  changed();
+}
+
+/** Note a sandbox move or hand edit, so the saved line says exactly what was tried. */
+const logExplore = (text) => explore?.log.push(text);
+
+function endExplore(update = true) {
+  // Anything tried counts, even moving a piece and back again (same position, longer log).
+  if (explore.log.length)
+    explorations.push({ label: explore.label, branchPly: explore.branchPly, game, log: explore.log, text: explore.log.join(' ') });
+  game = explore.saved;
+  redo = explore.savedRedo;
+  explore = null;
+  if (update) changed();
 }
 
 // ---------- coach & engine ----------
@@ -102,7 +148,7 @@ async function refresh() {
   coaching = true;
   do {
     dirty = false;
-    report = tale = null;
+    report = tale = offer = null;
     renderCoach();
     const problem = positionError();
     if (problem) {
@@ -122,6 +168,11 @@ async function refresh() {
     const t = await story(engine, history, fen, evalCache);
     if (dirty) continue;
     tale = t;
+    if (r && game.turn() === me && budgetLeft() > 0) {
+      const o = await affordable(engine, fen);
+      if (dirty) continue;
+      offer = o;
+    }
     status(gameOverText() ?? turnText());
   } while (dirty);
   coaching = false;
@@ -129,23 +180,51 @@ async function refresh() {
   render();
 }
 
-/** Ask Stockfish for a move. Shows it under the button; `play` makes it on the board (auto-reply). */
+const budget = () => Number($('budget').value) || 0;
+const budgetUsed = () => (tale ? Object.values(tale.tally[me]).reduce((a, b) => a + b, 0) : 0);
+const budgetLeft = () => budget() - budgetUsed();
+
+/** Ask the opponent engine for a move. Shows it under the button; `play` makes it on the board (auto-reply). */
 async function calc(play = false) {
   if (thinking) return;
   const problem = positionError() ?? gameOverText();
   if (problem) return status(problem);
-  thinking = true;
+  const id = $('engineSel').value;
+  thinking = shortName(id);
   suggestion = null;
   render();
   status();
   const fen = game.fen();
-  const { bestmove, lines } = await engine.analyse(fen, { movetime: Number($('movetime').value), skill: Number($('skill').value) });
+  let result;
+  try {
+    const opp = await opponent(id, { coachEngine: engine, desktopName: $('desktopSel').value });
+    result = await opp.bestMove(fen, {
+      movetime: Number($('movetime').value),
+      skill: Number($('skill').value),
+      elo: Number($('elo').value),
+      priorFens: game.history({ verbose: true }).map((m) => m.before).slice(-8), // Maia uses recent positions
+    });
+  } catch (e) {
+    thinking = false;
+    render();
+    return status(`${shortName(id)}: ${e.message}`);
+  }
   thinking = false;
-  if (game.fen() !== fen || !bestmove || bestmove === '(none)') return render(); // position changed meanwhile
+  const { bestmove } = result;
+  if (game.fen() !== fen || !bestmove || bestmove === '(none)') {
+    // Position changed meanwhile: drop the answer.
+    if (!coaching) status(positionError() ?? gameOverText() ?? turnText());
+    return render();
+  }
   if (play) return makeMove(bestmove);
-  // Lower strength can pick a move other than the top line; only show an eval when it matches.
-  const line = lines.find((l) => l.pv[0] === bestmove);
-  suggestion = { fen, uci: bestmove, san: pvToSan(fen, [bestmove])[0], eval: line ? fmt(line) : null };
+  // Shown from your side, like the coach.
+  const mine = game.turn() === me;
+  const ev = result.score
+    ? fmt(mine ? result.score : neg(result.score))
+    : result.winChance != null
+      ? `${Math.round((mine ? result.winChance : 1 - result.winChance) * 100)}% for you`
+      : null;
+  suggestion = { fen, uci: bestmove, san: pvToSan(fen, [bestmove])[0], eval: ev, by: shortName(id) };
   status(turnText());
   render();
 }
@@ -153,17 +232,21 @@ async function calc(play = false) {
 /** Play a move on the board, with sound. */
 function makeMove(uci) {
   const m = game.move(uciMove(uci));
+  logExplore(m.san);
   redo = [];
   sound(m.captured);
   changed();
 }
 
+const engineToMove = () => $('auto').checked && game.turn() !== me && !positionError() && !gameOverText();
+
 function humanMove(uci) {
-  if (!$('auto').checked) return makeMove(uci);
-  sound(game.move(uciMove(uci)).captured);
+  const m = game.move(uciMove(uci));
+  logExplore(m.san);
+  sound(m.captured);
   redo = [];
-  if (positionError()) return changed();
-  // Skip coaching the position Stockfish is about to move from; calc() re-coaches after its reply.
+  if (!engineToMove()) return changed();
+  // Skip coaching the position the engine is about to move from; calc() re-coaches after its reply.
   selected = report = null;
   render();
   calc(true);
@@ -201,11 +284,15 @@ function sound(capture = false) {
 function render() {
   const board = $('board');
   board.innerHTML = '';
+  board.classList.toggle('exploring', !!explore);
   const last = game.history({ verbose: true }).at(-1);
   const targets = selected ? game.moves({ square: selected, verbose: true }).map((m) => m.to) : [];
   const marks = {};
+  // Green = good for you, red = danger for you, whoever is to move.
+  const mine = game.turn() === me;
   if ($('reveal').checked && report)
-    for (const a of report.arrows) marks[a.uci.slice(0, 2)] = marks[a.uci.slice(2, 4)] = a.kind;
+    for (const a of report.arrows)
+      marks[a.uci.slice(0, 2)] = marks[a.uci.slice(2, 4)] = mine ? a.kind : a.kind === 'best' ? 'threat' : 'best';
   if (suggestion?.fen !== game.fen()) suggestion = null;
   if (suggestion) marks[suggestion.uci.slice(0, 2)] = marks[suggestion.uci.slice(2, 4)] = 'calc';
 
@@ -246,12 +333,15 @@ function render() {
   renderMoves();
   $('back').disabled = thinking || !game.history().length;
   $('fwd').disabled = thinking || !redo.length;
-  $('calc').disabled = thinking;
+  $('calc').disabled = !!thinking;
   $('suggestion').hidden = !suggestion;
   if (suggestion) {
-    $('suggestionText').innerHTML = `Stockfish plays <b>${esc(suggestion.san)}</b>${suggestion.eval ? ` <span class="ev">${esc(suggestion.eval)}</span>` : ''}`;
+    $('suggestionText').innerHTML = `${esc(suggestion.by)} plays <b>${esc(suggestion.san)}</b>${suggestion.eval ? ` <span class="ev">${esc(suggestion.eval)}</span>` : ''}`;
     $('playIt').textContent = `Play ${suggestion.san}`;
   }
+  $('explore').hidden = !!explore;
+  $('exploreNote').hidden = !explore;
+  $('explore').disabled = !!thinking;
 }
 
 function renderSpares(el, color) {
@@ -285,6 +375,7 @@ function click(sq) {
   if (justDragged || thinking) return;
   if (tool) {
     if (tool !== 'x') sound(!!game.get(sq));
+    logExplore(tool === 'x' ? `(removed ${sq})` : `(put ${tool.color === 'w' ? tool.type.toUpperCase() : tool.type} on ${sq})`);
     return edit((c) => (tool === 'x' ? c.remove(sq) : place(c, tool, sq)));
   }
   const p = game.get(sq);
@@ -337,6 +428,8 @@ window.addEventListener('pointerup', (e) => {
   }
   if (!d.from && !to) return; // spare dropped nowhere
   if (to) sound(!!game.get(to));
+  const letter = d.piece.color === 'w' ? d.piece.type.toUpperCase() : d.piece.type;
+  logExplore(d.from && to ? `(${letter} ${d.from}→${to})` : to ? `(put ${letter} on ${to})` : `(removed ${d.from})`);
   edit((c) => {
     if (d.from) c.remove(d.from);
     if (to) place(c, d.piece, to);
@@ -349,58 +442,98 @@ window.addEventListener('pointercancel', () => {
   render();
 });
 
-// ---------- coach panel ----------
+// ---------- coach panels ----------
 
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+const neg = (l) => (l.mate != null ? { mate: -l.mate } : { cp: -l.cp });
+const fmtW = (cp) => `${cp >= 0 ? '+' : ''}${(cp / 100).toFixed(1)}`;
+const code = (line) => `<code>${esc(line.join(' '))}</code>`;
+const gradeTag = (g) => `<span class="g ${g}">${g}</span>`;
 
 function renderCoach() {
-  const out = [];
-  const r = report;
-  out.push(renderStory());
-  if (r) out.push(`<p class="who">Advice for <b>${SIDE[game.turn()]}</b>:</p>`);
-  if (r?.lastMove)
-    out.push(`<h2>What they just did</h2><p><b>${esc(r.lastMove.san)}</b> ${esc(r.lastMove.text)}
-      (<span class="g ${r.lastMove.grade}">${r.lastMove.grade}</span>${r.lastMove.better ? `; they should have played ${esc(r.lastMove.better)}` : ''}).</p>`);
-  if (r?.threat)
-    out.push(
-      r.threat.serious
-        ? `<h2 class="danger">What they're plotting</h2><p>They threaten <b>${esc(r.threat.san)}</b>, which ${esc(r.threat.text)}.
-           If you ignore it: <code>${esc(r.threat.line.join(' '))}</code>. Your move must deal with this.</p>`
-        : `<h2>What they're plotting</h2><p>No direct threat. Their most useful idea is <b>${esc(r.threat.san)}</b> (${esc(r.threat.text)}).</p>`
-    );
-  if (r?.options.length)
-    out.push(`<h2>How to counter</h2><ol>${r.options
-      .map((o) => `<li><b>${esc(o.san)}</b> <span class="ev">${esc(o.eval)}</span> — ${esc(o.text)}; leads to: ${esc(o.leadsTo)}.<br><code>${esc(o.line.join(' '))}</code></li>`)
-      .join('')}</ol>`);
-  if (r?.fails.length)
-    out.push(`<h2>Tempting, but fails</h2><ul>${r.fails
-      .map((f) => `<li><b>${esc(f.san)}?</b> fails to <code>${esc(f.refutation.join(' '))}</code> — you'd end up ${esc(f.eval)} (≈${(f.loss / 100).toFixed(1)} pawns worse than best).</li>`)
-      .join('')}</ul>`);
-  $('coach').innerHTML = out.join('') || '<p>The coach explains the position for the side to move after every change.</p>';
+  $('coach').innerHTML = renderNext();
+  $('overall').innerHTML = renderOverall();
 }
 
-const fmtW = (cp) => `${cp >= 0 ? '+' : ''}${(cp / 100).toFixed(1)}`;
+/** Next-move advice, always spoken to you (the side chosen in "I play"). */
+function renderNext() {
+  const r = report;
+  const mine = game.turn() === me;
+  const ev = (l) => esc(fmt(mine ? l : neg(l))); // engine scores are for the side to move; show yours
+  const out = [`<p class="who">You play <b>${SIDE[me]}</b>. Scores are from your side${explore ? ' · <b class="exploring-tag">exploring</b>' : ''}.</p>`];
+  if (!r) {
+    out.push(`<h2>${mine ? 'Your move' : 'Their move'}</h2><p class="who">${esc(positionError() ?? gameOverText() ?? 'Reading the position…')}</p>`);
+    return out.join('');
+  }
+  if (mine) {
+    out.push('<h2 class="panel">Your move</h2>');
+    if (r.lastMove)
+      out.push(`<h3>What they just did</h3><p><b>${esc(r.lastMove.san)}</b> ${esc(r.lastMove.text)} (${gradeTag(r.lastMove.grade)}${
+        r.lastMove.better ? `; they should have played ${esc(r.lastMove.better)}` : ''}).</p>`);
+    if (r.threat)
+      out.push(r.threat.serious
+        ? `<h3 class="danger">What they're plotting</h3><p>They threaten <b>${esc(r.threat.san)}</b>, which ${esc(r.threat.text)}. If you ignore it: ${code(r.threat.line)}. Your move must deal with this.</p>`
+        : `<h3>What they're plotting</h3><p>No direct threat. Their most useful idea is <b>${esc(r.threat.san)}</b> (${esc(r.threat.text)}).</p>`);
+    if (offer)
+      out.push(`<div class="offer"><h3>Affordable move</h3><p>You're winning (${ev(offer.best)}). You can afford <b>${esc(offer.san)}</b>${
+        offer.simplifies ? ', which trades pieces and makes the game simpler' : ''}: ${
+        offer.givesUpMate ? 'it gives up the long forced mate' : `it costs about ${(offer.cost / 100).toFixed(1)} pawns`}, and you'd still be ${ev(offer.score)}.</p>
+        <p class="who">Mistake budget: ${budgetUsed()} of ${budget()} used.</p></div>`);
+    else if (budget()) out.push(`<p class="who">Mistake budget: ${budgetUsed()} of ${budget()} used${budgetLeft() > 0 ? ' — no affordable move here; play the best move.' : '.'}</p>`);
+    out.push(`<h3>Your best moves</h3><ol>${r.options
+      .map((o) => `<li><b>${esc(o.san)}</b> <span class="ev">${ev(o.score)}</span> — ${esc(o.text)}; leads to: ${esc(o.leadsTo)}.<br>${code(o.line)}</li>`)
+      .join('')}</ol>`);
+    if (r.fails.length)
+      out.push(`<h3>Tempting, but fails</h3><ul>${r.fails
+        .map((f) => `<li><b>${esc(f.san)}?</b> fails to ${code(f.refutation)} — you'd be ${ev(f.score)} (≈${(f.loss / 100).toFixed(1)} pawns worse than best).</li>`)
+        .join('')}</ul>`);
+  } else {
+    out.push('<h2 class="panel">Their move — what to expect</h2>');
+    if (r.lastMove)
+      out.push(`<h3>Your last move</h3><p><b>${esc(r.lastMove.san)}</b> ${esc(r.lastMove.text)} (${gradeTag(r.lastMove.grade)}${
+        r.lastMove.better ? `; stronger was ${esc(r.lastMove.better)}` : ''}).</p>`);
+    if (r.threat)
+      out.push(r.threat.serious
+        ? `<h3 class="good">Your threat</h3><p>You threaten <b>${esc(r.threat.san)}</b>, which ${esc(r.threat.text)}. They must deal with it — if they don't: ${code(r.threat.line)}.</p>`
+        : `<h3>Your next idea</h3><p><b>${esc(r.threat.san)}</b> (${esc(r.threat.text)}).</p>`);
+    out.push(`<h3>What they'll likely play</h3><ol>${r.options
+      .map((o) => `<li><b>${esc(o.san)}</b> <span class="ev">${ev(o.score)}</span> — ${esc(o.text)}.${
+        o.line[1] ? ` You answer <b>${esc(o.line[1])}</b>.` : ''} Leads to: ${esc(o.leadsTo)}.<br>${code(o.line)}</li>`)
+      .join('')}</ol>`);
+    if (r.fails.length)
+      out.push(`<h3>Traps for them</h3><ul>${r.fails
+        .map((f) => `<li>If they play <b>${esc(f.san)}?</b>, you punish it with ${code(f.refutation)} — you'd be ${ev(f.score)}.</li>`)
+        .join('')}</ul>`);
+  }
+  return out.join('');
+}
 
-function renderStory() {
+/** The whole game, for both sides: story, each side's plan and errors, where it's heading. */
+function renderOverall() {
   const t = tale;
   const r = report;
-  if (!t) return '<h2>Game story</h2><p class="who">Reviewing the game…</p>';
+  if (!t) return '<h2>Overall</h2><p class="who">Reviewing the game…</p>';
   const diff = t.material.w - t.material.b;
   const out = [
-    `<h2>Game story</h2><p>${t.standardStart ? 'Started from the normal starting position' : 'Started from a custom position'}${
+    `<h2>Overall${explore ? ' <span class="exploring-tag">(exploring)</span>' : ''}</h2><p>${t.standardStart ? 'Started from the normal starting position' : 'Started from a custom position'}${
       t.plies ? `, ${t.plies} half-move${t.plies > 1 ? 's' : ''} played` : ', no moves yet'}. Now in the <b>${t.phase}</b>.
-      Material: ${diff ? `${diff > 0 ? 'White' : 'Black'} is up ${Math.abs(diff)}` : 'even'}. Overall: <b>${esc(t.now)}</b>.</p>`,
+      Material: ${diff ? `${diff > 0 ? 'White' : 'Black'} is up ${Math.abs(diff)}` : 'even'}. <b>${esc(t.now)}</b>.</p>`,
   ];
   if (t.evals.length > 1) out.push(sparkline(t.evals));
-  out.push(
-    t.turning.length
-      ? `<p>Turning points:</p><ul>${t.turning
-          .map((p) => `<li><b>${esc(p.label)}</b> by ${p.side} — <span class="g ${p.grade}">${p.grade}</span>, ${fmtW(p.before)} → ${fmtW(p.after)}</li>`)
-          .join('')}</ul>`
-      : t.plies ? '<p>No big swings so far — neither side has given anything away.</p>' : ''
-  );
+  for (const c of ['w', 'b']) {
+    // The side to move's plan is its best move; the other side's is what it would do with a free move.
+    const idea = r && (c === game.turn() ? r.options[0] : r.threat);
+    const n = t.tally[c];
+    out.push(`<div class="side"><h3>${SIDE[c]}${c === me ? ' (you)' : ''}</h3>
+      ${idea ? `<p>Plan: <b>${esc(idea.san)}</b> — ${esc(idea.text)}.</p>` : ''}
+      <p class="who">${n.inaccuracy} inaccurac${n.inaccuracy === 1 ? 'y' : 'ies'} · ${n.mistake} mistake${n.mistake === 1 ? '' : 's'} · ${n.blunder} blunder${n.blunder === 1 ? '' : 's'}</p></div>`);
+  }
+  if (t.turning.length)
+    out.push(`<h3>Turning points</h3><ul>${t.turning
+      .map((p) => `<li><b>${esc(p.label)}</b> by ${p.side} — ${gradeTag(p.grade)}, ${fmtW(p.before)} → ${fmtW(p.after)}</li>`)
+      .join('')}</ul>`);
   if (r?.heading)
-    out.push(`<h2>Where it's heading</h2><p>With best play: <b>${esc(r.heading.verdict)}</b>. Most likely continuation:<br><code>${esc(r.heading.line.join(' '))}</code></p>`);
+    out.push(`<h3>Where it's heading</h3><p>With best play: <b>${esc(r.heading.verdict)}</b>.<br>${code(r.heading.line)}</p>`);
   return out.join('');
 }
 
@@ -414,7 +547,7 @@ function sparkline(evals) {
     <p class="who spark-cap">↑ White better · ↓ Black better</p>`;
 }
 
-// ---------- move list ----------
+// ---------- move list & explored lines ----------
 
 function renderMoves() {
   const past = game.history({ verbose: true });
@@ -426,16 +559,26 @@ function renderMoves() {
   [...past, ...future].forEach((m, i) => {
     const num = m.before.split(' ')[5];
     if (m.color === 'w' || i === 0) cells.push(`<span class="num">${num}.</span>`, m.color === 'b' ? '<span>…</span>' : '');
-    const cls = [i + 1 === past.length && 'cur', i >= past.length && 'future', bad[i] && `g ${bad[i]}`].filter(Boolean).join(' ');
+    const cls = [
+      i + 1 === past.length && 'cur',
+      i >= past.length && 'future',
+      explore && i >= explore.branchPly && 'explored',
+      bad[i] && `g ${bad[i]}`,
+    ].filter(Boolean).join(' ');
     cells.push(`<button type="button" class="mv ${cls}" data-ply="${i + 1}">${esc(m.san)}</button>`);
   });
-  $('moves').innerHTML = cells.join('');
-  // Keep the current move visible by scrolling the list only (scrollIntoView would scroll the page too).
   const list = $('moves');
+  list.innerHTML = cells.join('');
+  // Keep the current move visible by scrolling the list only (scrollIntoView would scroll the page too).
   const cur = list.querySelector('.cur');
   if (cur && (cur.offsetTop < list.scrollTop || cur.offsetTop + cur.offsetHeight > list.scrollTop + list.clientHeight))
     list.scrollTop = cur.offsetTop - list.clientHeight / 2;
-  $('moves').querySelector('.start').classList.toggle('cur', past.length === 0);
+  list.querySelector('.start').classList.toggle('cur', past.length === 0);
+
+  $('exploredBox').hidden = !explorations.length;
+  $('explored').innerHTML = explorations
+    .map((x, i) => `<li><button type="button" class="mv" data-x="${i}">Tried ${esc(x.label)}: <b>${esc(x.text)}</b></button></li>`)
+    .join('');
 }
 
 function jump(ply) {
@@ -447,6 +590,40 @@ function jump(ply) {
 
 // ---------- controls ----------
 
+for (const [id, e] of Object.entries(ENGINES)) $('engineSel').add(new Option(e.label, id));
+for (let elo = 1100; elo <= 1900; elo += 200) $('elo').add(new Option(String(elo), elo, elo === 1500, elo === 1500));
+
+async function showEngineSettings() {
+  const s = ENGINES[$('engineSel').value].settings;
+  $('skillRow').hidden = s !== 'skill';
+  $('eloRow').hidden = s !== 'elo';
+  $('timeRow').hidden = s === 'elo'; // Maia answers instantly, without searching
+  $('desktopRow').hidden = $('engineSel').value !== 'desktop';
+  if ($('engineSel').value !== 'desktop') return;
+  $('desktopNote').textContent = 'Looking for the helper…';
+  const names = await desktopEngines();
+  $('desktopSel').replaceChildren(...(names ?? []).map((n) => new Option(n, n)));
+  $('desktopNote').textContent = names
+    ? names.length ? '' : 'The helper is running but found no engines.'
+    : 'Helper not running. In the project folder run: npm run bridge';
+}
+
+const maybeEngineMove = () => (engineToMove() ? calc(true) : changed());
+
+$('engineSel').onchange = showEngineSettings;
+$('desktopRefresh').onclick = showEngineSettings;
+$('me').onchange = () => {
+  me = orient = $('me').value;
+  maybeEngineMove();
+};
+$('auto').onchange = maybeEngineMove;
+$('budget').onchange = () => refresh();
+$('explore').onclick = () => startExplore();
+$('backToGame').onclick = () => endExplore();
+$('explored').onclick = (e) => {
+  const i = e.target.closest('[data-x]')?.dataset.x;
+  if (i != null) startExplore(explorations[i]);
+};
 $('skill').oninput = () => ($('skillOut').value = $('skill').value);
 $('reveal').onchange = render;
 $('calc').onclick = () => calc();
@@ -502,4 +679,5 @@ $('theme').onclick = () => {
 showTheme();
 window.addEventListener('keydown', (e) => e.key === 'Escape' && tool && pickTool(null));
 
+showEngineSettings();
 changed();

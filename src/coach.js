@@ -123,6 +123,7 @@ export async function coach(engine, fen, { prevFen, lastMove, depth = 12 } = {})
     eval: fmt(l),
     line: pvToSan(fen, l.pv),
     leadsTo: verdict(l, turn),
+    score: l,
     ...describe(fen, l.pv[0]),
   }));
   report.heading = { line: pvToSan(fen, now.lines[0].pv, 12), verdict: verdict(now.lines[0], turn) };
@@ -134,7 +135,7 @@ export async function coach(engine, fen, { prevFen, lastMove, depth = 12 } = {})
     const l = r.lines[0];
     if (!l || bestCp - cpOf(l) < 100) continue;
     const san = pvToSan(fen, l.pv);
-    report.fails.push({ san: san[0], refutation: san.slice(1), eval: fmt(l), loss: bestCp - cpOf(l) });
+    report.fails.push({ san: san[0], refutation: san.slice(1), eval: fmt(l), score: l, loss: bestCp - cpOf(l) });
   }
   return report;
 }
@@ -214,6 +215,41 @@ export async function story(engine, moves, fen, cache = new Map(), depth = 8) {
     phase: phase(fen, moves.length),
     material: material(fen),
     turning: turningPoints(moves, evals),
+    tally: tally(moves, evals),
     now: verdict(evals.at(-1)),
   };
+}
+
+/** Per side: how many inaccuracies, mistakes and blunders (moves that lost more than 0.6 pawns). */
+export function tally(moves, evals) {
+  const t = { w: { inaccuracy: 0, mistake: 0, blunder: 0 }, b: { inaccuracy: 0, mistake: 0, blunder: 0 } };
+  moves.forEach((m, i) => {
+    const loss = m.color === 'w' ? evals[i] - evals[i + 1] : evals[i + 1] - evals[i];
+    const g = classify(loss);
+    if (g in t[m.color]) t[m.color][g]++;
+  });
+  return t;
+}
+
+/**
+ * "Affordable move": when the side to move is comfortably winning, find a move that gives up
+ * some advantage but still leaves them winning (at least `keep` centipawns). Prefers trades,
+ * which make a won game simpler to play, then the cheapest concession.
+ */
+export async function affordable(engine, fen, { keep = 150, minCost = 40, depth = 10 } = {}) {
+  const r = await engine.analyse(fen, { depth, multipv: 6 });
+  const top = r.lines[0];
+  if (!top || (top.mate != null && top.mate <= 3)) return null; // a short mate: just play it (or you're the one being mated)
+  const clamp = (l) => Math.min(1500, cpOf(l)); // a long forced mate counts as +15 so costs stay meaningful
+  const best = clamp(top);
+  if (best < keep + minCost) return null; // not winning by enough to give anything away
+  const c = new Chess(fen);
+  const picks = r.lines
+    .slice(1)
+    .map((l) => ({ l, cost: best - clamp(l), move: c.moves({ verbose: true }).find((m) => m.lan === l.pv[0]) }))
+    .filter((x) => x.move && x.cost >= minCost && cpOf(x.l) >= keep)
+    .sort((a, b) => !!b.move.captured - !!a.move.captured || a.cost - b.cost);
+  if (!picks.length) return null;
+  const { l, cost, move } = picks[0];
+  return { uci: l.pv[0], san: move.san, cost, score: l, best: top, givesUpMate: top.mate != null, simplifies: !!move.captured, line: pvToSan(fen, l.pv) };
 }

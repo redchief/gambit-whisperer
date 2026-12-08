@@ -19,12 +19,18 @@
         <button type="button" id="theme" aria-label="Switch to dark mode"></button>
       </div>
       <p>Drag pieces to make moves or set up any position. Drag spare pieces on, drag pieces off the board to remove them.
-        Press <b>Calculate next move</b> to let Stockfish move; the coach explains every position.</p>
+        Press <b>Calculate next move</b> to ask your chosen engine; the coach explains every position from your side.
+        Use <b>Explore</b> to try moves without changing the game.</p>
     </header>
     <main>
-      <section id="movesCol" aria-label="Moves">
+      <section id="movesCol" aria-label="Moves and overall analysis">
         <h2>Moves</h2>
         <div id="moves"></div>
+        <div id="exploredBox" hidden>
+          <h2>Explored lines</h2>
+          <ul id="explored"></ul>
+        </div>
+        <div id="overall" aria-live="polite"></div>
       </section>
       <section id="boardCol">
         <div class="spares" id="sparesTop" aria-label="Spare pieces"></div>
@@ -37,6 +43,14 @@
       </section>
 
       <section id="controls">
+        <label>I play
+          <select id="me"><option value="w">White</option><option value="b">Black</option></select>
+        </label>
+        <div id="exploreBox">
+          <button type="button" id="explore">Explore (try moves)</button>
+          <p id="exploreNote" hidden><b>Exploring</b> — the real game is safe.
+            <button type="button" id="backToGame" class="primary">Back to game</button></p>
+        </div>
         <fieldset>
           <legend>Side to move</legend>
           <label><input type="radio" name="turn" value="w" checked /> White to move</label>
@@ -58,7 +72,20 @@
           <button type="button" id="back" aria-label="Previous move">◀</button>
           <button type="button" id="fwd" aria-label="Next move">▶</button>
         </div>
-        <label>Think time
+        <label>Opponent
+          <select id="engineSel"></select>
+        </label>
+        <label id="eloRow" hidden>Rating
+          <select id="elo"></select>
+        </label>
+        <div id="desktopRow" hidden>
+          <div class="row">
+            <select id="desktopSel" aria-label="Desktop engine"></select>
+            <button type="button" id="desktopRefresh" aria-label="Look for desktop engines again">↻</button>
+          </div>
+          <p id="desktopNote" class="who"></p>
+        </div>
+        <label id="timeRow">Think time
           <select id="movetime">
             <option value="500">0.5 s</option>
             <option value="1000" selected>1 s</option>
@@ -66,11 +93,14 @@
             <option value="10000">10 s</option>
           </select>
         </label>
-        <label>Strength
+        <label id="skillRow">Strength
           <input id="skill" type="range" min="0" max="20" value="20" />
           <output id="skillOut">20</output>
         </label>
-        <label><input id="auto" type="checkbox" /> Stockfish replies automatically</label>
+        <label><input id="auto" type="checkbox" /> Opponent replies automatically</label>
+        <label>Mistakes I can afford
+          <input id="budget" type="number" min="0" max="10" value="0" />
+        </label>
         <label><input id="reveal" type="checkbox" checked /> Hints on board</label>
         <label><input id="sound" type="checkbox" checked /> Sound</label>
         <button type="button" id="calc" class="primary">Calculate next move</button>

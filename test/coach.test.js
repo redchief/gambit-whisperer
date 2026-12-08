@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createEngine, parseInfo } from '../src/engine.js';
-import { coach, grade, story, verdict, material, nullMoveFen, pvToSan, classify, cpOf } from '../src/coach.js';
+import { coach, grade, story, verdict, material, affordable, nullMoveFen, pvToSan, classify, cpOf } from '../src/coach.js';
 
 const require = createRequire(import.meta.url);
 let handler = () => {};
@@ -62,4 +62,26 @@ test('verdict wording', () => {
   assert.equal(verdict(-150), 'Black is clearly better');
   assert.equal(verdict({ cp: 200 }, 'b'), 'Black is clearly better');
   assert.equal(verdict({ mate: 3 }, 'b'), 'Black has a forced mate');
+});
+
+test('tally counts each side\'s errors', async () => {
+  const { Chess } = await import('chess.js');
+  const c = new Chess();
+  for (const m of ['e4', 'e5', 'Bc4', 'Nc6', 'Qh5', 'Nf6', 'Qxf7#']) c.move(m);
+  const s = await story(engine, c.history({ verbose: true }), c.fen());
+  assert.equal(s.tally.b.blunder, 1);
+  assert.equal(s.tally.w.blunder, 0);
+});
+
+test('affordable: a won position offers a cheaper move that still wins', async () => {
+  // White is a queen up, and Black's king has an escape square, so there's no quick mate.
+  const fen = '6k1/5pp1/7p/8/8/8/5PPP/3QR1K1 w - - 0 1';
+  const a = await affordable(engine, fen, { depth: 8 });
+  assert.ok(a, 'expected an offer');
+  assert.ok(a.cost >= 40 && a.cost <= 1500, `cost ${a.cost}`);
+  assert.ok(cpOf(a.score) >= 150);
+  // A level position offers nothing.
+  assert.equal(await affordable(engine, 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', { depth: 8 }), null);
+  // With mate in 1 on the board, nothing is "affordable": play the mate.
+  assert.equal(await affordable(engine, '6k1/5ppp/8/8/8/8/5PPP/3QR1K1 w - - 0 1', { depth: 8 }), null);
 });

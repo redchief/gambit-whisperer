@@ -1,0 +1,4 @@
+{
+  "Lc0": { "command": "/opt/homebrew/bin/lc0", "args": [] },
+  "Stockfish": { "command": "/opt/homebrew/bin/stockfish", "args": [] }
+}
